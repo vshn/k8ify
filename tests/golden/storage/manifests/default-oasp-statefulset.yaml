@@ -37,7 +37,6 @@ spec:
           name: default-data
       enableServiceLinks: false
       restartPolicy: Always
-  updateStrategy: {}
   volumeClaimTemplates:
   - apiVersion: v1
     kind: PersistentVolumeClaim
@@ -52,7 +51,3 @@ spec:
       resources:
         requests:
           storage: 1Gi
-    status: {}
-status:
-  availableReplicas: 0
-  replicas: 0

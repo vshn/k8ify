@@ -34,7 +34,6 @@ spec:
           name: singleton-db-storage
       enableServiceLinks: false
       restartPolicy: Always
-  updateStrategy: {}
   volumeClaimTemplates:
   - apiVersion: v1
     kind: PersistentVolumeClaim
@@ -49,7 +48,3 @@ spec:
         requests:
           storage: 1Gi
       storageClassName: ssd-encrypted
-    status: {}
-status:
-  availableReplicas: 0
-  replicas: 0

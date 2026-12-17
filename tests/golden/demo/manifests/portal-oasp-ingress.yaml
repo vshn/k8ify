@@ -36,5 +36,3 @@ spec:
   - hosts:
     - portal-k8ify-admin.apps.cloudscale-lpg-2.appuio.cloud
     secretName: portal-oasp
-status:
-  loadBalancer: {}

@@ -63,4 +63,3 @@ spec:
       - name: part-of-deployment-oasp-image-pull-secret
       - name: part-of-deployment-sidecar-oasp-image-pull-secret
       restartPolicy: Always
-status: {}

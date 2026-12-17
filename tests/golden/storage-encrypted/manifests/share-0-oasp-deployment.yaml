@@ -42,4 +42,3 @@ spec:
       - name: shared-data
         persistentVolumeClaim:
           claimName: shared-data-oasp
-status: {}

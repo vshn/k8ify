@@ -58,4 +58,3 @@ spec:
       imagePullSecrets:
       - name: regular-deployment-oasp-image-pull-secret
       restartPolicy: Always
-status: {}

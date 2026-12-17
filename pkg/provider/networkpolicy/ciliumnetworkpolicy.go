@@ -8,18 +8,19 @@ import (
 	"github.com/vshn/k8ify/pkg/util"
 	"k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	coreapply "k8s.io/client-go/applyconfigurations/core/v1"
 )
 
-func CreateNetworkPoliciesForExposedPorts(targetCfg ir.TargetCfg, refSlug string, workload *ir.ParentService, labels map[string]string, servicePorts []v1.ServicePort) []unstructured.Unstructured {
+func CreateNetworkPoliciesForExposedPorts(targetCfg ir.TargetCfg, refSlug string, workload *ir.ParentService, labels map[string]string, servicePorts []*coreapply.ServicePortApplyConfiguration) []unstructured.Unstructured {
 	var networkPolicies []unstructured.Unstructured
 	if scheme, ok := targetCfg[targetconfigs.ExposePlainLoadBalancerSchemeKey]; !ok || scheme != targetconfigs.AppuioCloudscale {
 		return networkPolicies
 	}
 
 	for _, servicePort := range servicePorts {
-		serviceType := util.ServiceType(workload.Labels(), servicePort.Port)
+		serviceType := util.ServiceType(workload.Labels(), *servicePort.Port)
 		if serviceType == v1.ServiceTypeLoadBalancer {
-			networkPolicy := createCiliumNetworkPolicy(refSlug, workload, labels, servicePort.Port)
+			networkPolicy := createCiliumNetworkPolicy(refSlug, workload, labels, *servicePort.Port)
 			networkPolicies = append(networkPolicies, networkPolicy)
 		}
 	}

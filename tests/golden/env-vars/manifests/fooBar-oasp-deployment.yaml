@@ -60,4 +60,3 @@ spec:
         resources: {}
       enableServiceLinks: false
       restartPolicy: Always
-status: {}
