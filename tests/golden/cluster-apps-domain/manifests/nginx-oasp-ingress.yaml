@@ -19,5 +19,3 @@ spec:
         pathType: Prefix
   tls:
   - {}
-status:
-  loadBalancer: {}

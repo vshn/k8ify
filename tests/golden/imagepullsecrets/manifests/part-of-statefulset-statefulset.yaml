@@ -62,7 +62,6 @@ spec:
       - name: part-of-statefulset-image-pull-secret
       - name: part-of-statefulset-sidecar-image-pull-secret
       restartPolicy: Always
-  updateStrategy: {}
   volumeClaimTemplates:
   - apiVersion: v1
     kind: PersistentVolumeClaim
@@ -76,7 +75,3 @@ spec:
       resources:
         requests:
           storage: 1Gi
-    status: {}
-status:
-  availableReplicas: 0
-  replicas: 0

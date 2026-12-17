@@ -14,5 +14,3 @@ spec:
     targetPort: 33000
   selector:
     k8ify.service: mongo
-status:
-  loadBalancer: {}

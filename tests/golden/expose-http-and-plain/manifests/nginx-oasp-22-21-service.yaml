@@ -18,5 +18,3 @@ spec:
     k8ify.ref-slug: oasp
     k8ify.service: nginx
   type: LoadBalancer
-status:
-  loadBalancer: {}

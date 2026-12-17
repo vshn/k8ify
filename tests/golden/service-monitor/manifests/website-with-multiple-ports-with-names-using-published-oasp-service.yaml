@@ -19,5 +19,3 @@ spec:
   selector:
     k8ify.ref-slug: oasp
     k8ify.service: website-with-multiple-ports-with-names-using-published
-status:
-  loadBalancer: {}

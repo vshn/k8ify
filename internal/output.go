@@ -1,13 +1,14 @@
 package internal
 
 import (
+	"fmt"
 	"os"
 	"strings"
 
 	"github.com/sirupsen/logrus"
 	"github.com/vshn/k8ify/pkg/converter"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/cli-runtime/pkg/printers"
+	"sigs.k8s.io/yaml"
 )
 
 func prepareOutputDir(outputDir string) error {
@@ -32,21 +33,15 @@ func prepareOutputDir(outputDir string) error {
 	return nil
 }
 
-func writeManifest(obj runtime.Object, destination string) error {
-	f, err := os.Create(destination)
+func writeManifest(obj any, destination string) error {
+	if resource, ok := obj.(runtime.Object); ok && resource.GetObjectKind().GroupVersionKind().Empty() {
+		return fmt.Errorf("missing apiVersion or kind")
+	}
+	data, err := yaml.Marshal(obj)
 	if err != nil {
 		return err
 	}
-	yp := printers.YAMLPrinter{}
-	err = yp.PrintObj(obj, f)
-	if err != nil {
-		return err
-	}
-	err = f.Close()
-	if err != nil {
-		return err
-	}
-	return nil
+	return os.WriteFile(destination, data, 0666)
 }
 
 func WriteManifests(outputDir string, objects converter.Objects) error {
@@ -65,7 +60,7 @@ func WriteManifests(outputDir string, objects converter.Objects) error {
 	}
 
 	for _, deployment := range objects.Deployments {
-		err := writeManifest(&deployment, outputDir+"/"+deployment.Name+"-deployment.yaml")
+		err := writeManifest(deployment, outputDir+"/"+*deployment.Name+"-deployment.yaml")
 		if err != nil {
 			return err
 		}
@@ -73,7 +68,7 @@ func WriteManifests(outputDir string, objects converter.Objects) error {
 	logrus.Infof("wrote %d deployments\n", len(objects.Deployments))
 
 	for _, statefulset := range objects.StatefulSets {
-		err := writeManifest(&statefulset, outputDir+"/"+statefulset.Name+"-statefulset.yaml")
+		err := writeManifest(statefulset, outputDir+"/"+*statefulset.Name+"-statefulset.yaml")
 		if err != nil {
 			return err
 		}
@@ -81,7 +76,7 @@ func WriteManifests(outputDir string, objects converter.Objects) error {
 	logrus.Infof("wrote %d statefulsets\n", len(objects.StatefulSets))
 
 	for _, service := range objects.Services {
-		err := writeManifest(&service, outputDir+"/"+service.Name+"-service.yaml")
+		err := writeManifest(service, outputDir+"/"+*service.Name+"-service.yaml")
 		if err != nil {
 			return err
 		}
@@ -97,7 +92,7 @@ func WriteManifests(outputDir string, objects converter.Objects) error {
 	logrus.Infof("wrote %d servicemonitors\n", len(objects.ServiceMonitors))
 
 	for _, persistentVolumeClaim := range objects.PersistentVolumeClaims {
-		err := writeManifest(&persistentVolumeClaim, outputDir+"/"+persistentVolumeClaim.Name+"-persistentvolumeclaim.yaml")
+		err := writeManifest(persistentVolumeClaim, outputDir+"/"+*persistentVolumeClaim.Name+"-persistentvolumeclaim.yaml")
 		if err != nil {
 			return err
 		}
@@ -105,11 +100,11 @@ func WriteManifests(outputDir string, objects converter.Objects) error {
 	logrus.Infof("wrote %d persistentVolumeClaims\n", len(objects.PersistentVolumeClaims))
 
 	for _, secret := range objects.Secrets {
-		manifestName := secret.Name
+		manifestName := *secret.Name
 		if !strings.HasSuffix(manifestName, "-secret") {
 			manifestName += "-secret"
 		}
-		err := writeManifest(&secret, outputDir+"/"+manifestName+".yaml")
+		err := writeManifest(secret, outputDir+"/"+manifestName+".yaml")
 		if err != nil {
 			return err
 		}
@@ -117,7 +112,7 @@ func WriteManifests(outputDir string, objects converter.Objects) error {
 	logrus.Infof("wrote %d secrets\n", len(objects.Secrets))
 
 	for _, ingress := range objects.Ingresses {
-		err := writeManifest(&ingress, outputDir+"/"+ingress.Name+"-ingress.yaml")
+		err := writeManifest(ingress, outputDir+"/"+*ingress.Name+"-ingress.yaml")
 		if err != nil {
 			return err
 		}
@@ -125,7 +120,7 @@ func WriteManifests(outputDir string, objects converter.Objects) error {
 	logrus.Infof("wrote %d ingresses\n", len(objects.Ingresses))
 
 	for _, podDisruptionBudget := range objects.PodDisruptionBudgets {
-		err := writeManifest(&podDisruptionBudget, outputDir+"/"+podDisruptionBudget.Name+"-poddisruptionbudget.yaml")
+		err := writeManifest(podDisruptionBudget, outputDir+"/"+*podDisruptionBudget.Name+"-poddisruptionbudget.yaml")
 		if err != nil {
 			return err
 		}

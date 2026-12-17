@@ -36,5 +36,3 @@ spec:
   - hosts:
     - nginx-bypass.mywebapp.example.com
     secretName: nginx-frontend-oasp
-status:
-  loadBalancer: {}

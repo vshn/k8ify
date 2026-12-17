@@ -84,4 +84,3 @@ spec:
       enableServiceLinks: true
       restartPolicy: Always
       serviceAccountName: portalk8saccess
-status: {}

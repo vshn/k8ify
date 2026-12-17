@@ -17,11 +17,15 @@ import (
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	networking "k8s.io/api/networking/v1"
-	v1 "k8s.io/api/policy/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	appsapply "k8s.io/client-go/applyconfigurations/apps/v1"
+	coreapply "k8s.io/client-go/applyconfigurations/core/v1"
+	metaapply "k8s.io/client-go/applyconfigurations/meta/v1"
+	networkingapply "k8s.io/client-go/applyconfigurations/networking/v1"
+	policyapply "k8s.io/client-go/applyconfigurations/policy/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 )
@@ -38,10 +42,10 @@ func composeServiceVolumesToK8s(
 	refSlug string,
 	mounts []composeTypes.ServiceVolumeConfig,
 	projectVolumes map[string]*ir.Volume,
-) (map[string]core.Volume, []core.VolumeMount) {
+) (map[string]*coreapply.VolumeApplyConfiguration, []*coreapply.VolumeMountApplyConfiguration) {
 
-	volumeMounts := []core.VolumeMount{}
-	volumes := make(map[string]core.Volume)
+	volumeMounts := []*coreapply.VolumeMountApplyConfiguration{}
+	volumes := make(map[string]*coreapply.VolumeApplyConfiguration)
 
 	for _, mount := range mounts {
 		if mount.Type != "volume" {
@@ -49,21 +53,12 @@ func composeServiceVolumesToK8s(
 		}
 		name := util.Sanitize(mount.Source)
 
-		volumeMounts = append(volumeMounts, core.VolumeMount{
-			MountPath: mount.Target,
-			Name:      name,
-		})
+		volumeMounts = append(volumeMounts, coreapply.VolumeMount().WithMountPath(mount.Target).WithName(name))
 
 		volume := projectVolumes[mount.Source]
 		if volume.IsShared() {
-			volumes[name] = core.Volume{
-				Name: name,
-				VolumeSource: core.VolumeSource{
-					PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{
-						ClaimName: mount.Source + refSlug,
-					},
-				},
-			}
+			volumes[name] = coreapply.Volume().WithName(name).
+				WithPersistentVolumeClaim(coreapply.PersistentVolumeClaimVolumeSource().WithClaimName(mount.Source + refSlug))
 		}
 	}
 	return volumes, volumeMounts
@@ -72,31 +67,22 @@ func composeServiceVolumesToK8s(
 func composeServiceTmpfsToK8s(
 	container string,
 	paths []string,
-) (map[string]core.Volume, []core.VolumeMount) {
-	volumeMounts := []core.VolumeMount{}
-	volumes := make(map[string]core.Volume)
+) (map[string]*coreapply.VolumeApplyConfiguration, []*coreapply.VolumeMountApplyConfiguration) {
+	volumeMounts := []*coreapply.VolumeMountApplyConfiguration{}
+	volumes := make(map[string]*coreapply.VolumeApplyConfiguration)
 
 	for _, path := range paths {
 		// MinLength of 3 because the most common use case is "/tmp", which results in a 3-letter-identifier
 		name := fmt.Sprintf("%s-tmpfs-%s", container, util.SanitizeWithMinLength(path, 3))
 
-		volumeMounts = append(volumeMounts, core.VolumeMount{
-			Name:      name,
-			MountPath: path,
-		})
-
-		volumes[name] = core.Volume{
-			Name: name,
-			VolumeSource: core.VolumeSource{
-				EmptyDir: &core.EmptyDirVolumeSource{},
-			},
-		}
+		volumeMounts = append(volumeMounts, coreapply.VolumeMount().WithName(name).WithMountPath(path))
+		volumes[name] = coreapply.Volume().WithName(name).WithEmptyDir(coreapply.EmptyDirVolumeSource())
 	}
 
 	return volumes, volumeMounts
 }
 
-func composeServicePortsToK8sServicePorts(workload *ir.ParentService) []core.ServicePort {
+func composeServicePortsToK8sServicePorts(workload *ir.ParentService) []*coreapply.ServicePortApplyConfiguration {
 	ports := workload.GetPorts()
 	// the single k8s service contains the ports of all parts
 	for _, part := range workload.GetParts() {
@@ -105,26 +91,19 @@ func composeServicePortsToK8sServicePorts(workload *ir.ParentService) []core.Ser
 	return createServicePorts(ports)
 }
 
-func createServicePorts(ports []ir.PublishedPort) []core.ServicePort {
-	var servicePorts []core.ServicePort
+func createServicePorts(ports []ir.PublishedPort) []*coreapply.ServicePortApplyConfiguration {
+	var servicePorts []*coreapply.ServicePortApplyConfiguration
 	for _, port := range ports {
-		servicePorts = append(servicePorts, core.ServicePort{
-			Name: fmt.Sprint(port.ServicePort),
-			Port: int32(port.ServicePort),
-			TargetPort: intstr.IntOrString{
-				IntVal: int32(port.ContainerPort),
-			},
-		})
+		servicePorts = append(servicePorts, coreapply.ServicePort().WithName(fmt.Sprint(port.ServicePort)).
+			WithPort(int32(port.ServicePort)).WithTargetPort(intstr.FromInt32(int32(port.ContainerPort))))
 	}
 	return servicePorts
 }
 
-func composeServicePortsToK8sContainerPorts(workload *ir.Service) []core.ContainerPort {
-	containerPorts := []core.ContainerPort{}
+func composeServicePortsToK8sContainerPorts(workload *ir.Service) []*coreapply.ContainerPortApplyConfiguration {
+	containerPorts := []*coreapply.ContainerPortApplyConfiguration{}
 	for _, port := range workload.AsCompose().Ports {
-		containerPorts = append(containerPorts, core.ContainerPort{
-			ContainerPort: int32(port.Target),
-		})
+		containerPorts = append(containerPorts, coreapply.ContainerPort().WithContainerPort(int32(port.Target)))
 	}
 	return containerPorts
 }
@@ -133,7 +112,7 @@ func isReference(value *string) bool {
 	return value != nil && (strings.HasPrefix(*value, SecretRefMagic+":") || strings.HasPrefix(*value, FieldRefMagic+":"))
 }
 
-func composeServiceToSecret(workload *ir.Service, refSlug string, labels map[string]string) *core.Secret {
+func composeServiceToSecret(workload *ir.Service, refSlug string, labels map[string]string) *coreapply.SecretApplyConfiguration {
 	stringData := make(map[string]string)
 	for key, value := range workload.AsCompose().Environment {
 		if isReference(value) {
@@ -151,37 +130,21 @@ func composeServiceToSecret(workload *ir.Service, refSlug string, labels map[str
 	if len(stringData) == 0 {
 		return nil
 	}
-	secret := core.Secret{}
-	secret.APIVersion = "v1"
-	secret.Kind = "Secret"
-	secret.Name = workload.Name + refSlug + "-env"
-	secret.Labels = labels
-	secret.Annotations = util.Annotations(workload.Labels(), "Secret")
-	secret.StringData = stringData
-	return &secret
+	return (&coreapply.SecretApplyConfiguration{}).WithName(workload.Name + refSlug + "-env").WithKind("Secret").WithAPIVersion("v1").
+		WithLabels(labels).
+		WithAnnotations(util.Annotations(workload.Labels(), "Secret")).
+		WithStringData(stringData)
 }
 
-func composeServiceToPullSecret(authConf string, name string, labels map[string]string) *core.Secret {
-	secret := core.Secret{}
-	secret.APIVersion = "v1"
-	secret.Kind = "Secret"
-	secret.Type = core.SecretTypeDockerConfigJson
-	secret.Name = name + "-image-pull-secret"
-	secret.Labels = labels
-	secret.Annotations = util.Annotations(labels, "Secret")
-	secret.StringData = map[string]string{".dockerconfigjson": authConf}
-	return &secret
+func composeServiceToPullSecret(authConf string, name string, labels map[string]string) *coreapply.SecretApplyConfiguration {
+	return (&coreapply.SecretApplyConfiguration{}).WithName(name + "-image-pull-secret").WithKind("Secret").WithAPIVersion("v1").
+		WithType(core.SecretTypeDockerConfigJson).
+		WithLabels(labels).
+		WithAnnotations(util.Annotations(labels, "Secret")).
+		WithStringData(map[string]string{".dockerconfigjson": authConf})
 }
 
-func composeServiceToDeployment(workload *ir.ParentService, refSlug string, projectVolumes map[string]*ir.Volume, labels map[string]string) (apps.Deployment, []core.Secret) {
-
-	deployment := apps.Deployment{}
-	deployment.APIVersion = "apps/v1"
-	deployment.Kind = "Deployment"
-	deployment.Name = workload.AsCompose().Name + refSlug
-	deployment.Labels = labels
-	deployment.Annotations = util.Annotations(workload.Labels(), "Deployment")
-
+func composeServiceToDeployment(workload *ir.ParentService, refSlug string, projectVolumes map[string]*ir.Volume, labels map[string]string) (*appsapply.DeploymentApplyConfiguration, []*coreapply.SecretApplyConfiguration) {
 	templateSpec, secrets := composeServiceToPodTemplate(
 		workload,
 		refSlug,
@@ -190,19 +153,19 @@ func composeServiceToDeployment(workload *ir.ParentService, refSlug string, proj
 		util.ServiceAccountName(workload.AsCompose().Labels),
 	)
 
-	deployment.Spec = apps.DeploymentSpec{
-		Replicas: composeServiceToReplicas(workload.AsCompose()),
-		Strategy: composeServiceToStrategy(workload.AsCompose()),
-		Template: templateSpec,
-		Selector: &metav1.LabelSelector{
-			MatchLabels: labels,
-		},
+	spec := appsapply.DeploymentSpec().
+		WithStrategy(composeServiceToStrategy(workload.AsCompose())).
+		WithTemplate(templateSpec).
+		WithSelector(metaapply.LabelSelector().WithMatchLabels(labels))
+	if replicas := composeServiceToReplicas(workload.AsCompose()); replicas != nil {
+		spec.WithReplicas(*replicas)
 	}
-
-	return deployment, secrets
+	return (&appsapply.DeploymentApplyConfiguration{}).WithName(workload.AsCompose().Name + refSlug).WithKind("Deployment").WithAPIVersion("apps/v1").
+		WithLabels(labels).WithAnnotations(util.Annotations(workload.Labels(), "Deployment")).
+		WithSpec(spec), secrets
 }
 
-func composeServiceToStrategy(composeService composeTypes.ServiceConfig) apps.DeploymentStrategy {
+func composeServiceToStrategy(composeService composeTypes.ServiceConfig) *appsapply.DeploymentStrategyApplyConfiguration {
 	order := getUpdateOrder(composeService)
 	var typ apps.DeploymentStrategyType
 
@@ -213,9 +176,7 @@ func composeServiceToStrategy(composeService composeTypes.ServiceConfig) apps.De
 		typ = apps.RecreateDeploymentStrategyType
 	}
 
-	return apps.DeploymentStrategy{
-		Type: typ,
-	}
+	return appsapply.DeploymentStrategy().WithType(typ)
 }
 
 func getUpdateOrder(composeService composeTypes.ServiceConfig) string {
@@ -225,14 +186,7 @@ func getUpdateOrder(composeService composeTypes.ServiceConfig) string {
 	return composeService.Deploy.UpdateConfig.Order
 }
 
-func composeServiceToStatefulSet(workload *ir.ParentService, refSlug string, projectVolumes map[string]*ir.Volume, volumeClaims []core.PersistentVolumeClaim, labels map[string]string) (apps.StatefulSet, []core.Secret) {
-	statefulset := apps.StatefulSet{}
-	statefulset.APIVersion = "apps/v1"
-	statefulset.Kind = "StatefulSet"
-	statefulset.Name = workload.AsCompose().Name + refSlug
-	statefulset.Labels = labels
-	statefulset.Annotations = util.Annotations(workload.Labels(), "StatefulSet")
-
+func composeServiceToStatefulSet(workload *ir.ParentService, refSlug string, projectVolumes map[string]*ir.Volume, volumeClaims []*coreapply.PersistentVolumeClaimApplyConfiguration, labels map[string]string) (*appsapply.StatefulSetApplyConfiguration, []*coreapply.SecretApplyConfiguration) {
 	templateSpec, secrets := composeServiceToPodTemplate(
 		workload,
 		refSlug,
@@ -241,17 +195,16 @@ func composeServiceToStatefulSet(workload *ir.ParentService, refSlug string, pro
 		util.ServiceAccountName(workload.AsCompose().Labels),
 	)
 
-	statefulset.Spec = apps.StatefulSetSpec{
-		ServiceName: workload.Name + refSlug,
-		Replicas:    composeServiceToReplicas(workload.AsCompose()),
-		Template:    templateSpec,
-		Selector: &metav1.LabelSelector{
-			MatchLabels: labels,
-		},
-		VolumeClaimTemplates: volumeClaims,
+	spec := appsapply.StatefulSetSpec().WithServiceName(workload.Name + refSlug).
+		WithTemplate(templateSpec).
+		WithSelector(metaapply.LabelSelector().WithMatchLabels(labels)).
+		WithVolumeClaimTemplates(volumeClaims...)
+	if replicas := composeServiceToReplicas(workload.AsCompose()); replicas != nil {
+		spec.WithReplicas(*replicas)
 	}
-
-	return statefulset, secrets
+	return (&appsapply.StatefulSetApplyConfiguration{}).WithName(workload.AsCompose().Name + refSlug).WithKind("StatefulSet").WithAPIVersion("apps/v1").
+		WithLabels(labels).WithAnnotations(util.Annotations(workload.Labels(), "StatefulSet")).
+		WithSpec(spec), secrets
 }
 
 func composeServiceToReplicas(composeService composeTypes.ServiceConfig) *int32 {
@@ -270,37 +223,37 @@ func composeServiceToPodTemplate(
 	projectVolumes map[string]*ir.Volume,
 	labels map[string]string,
 	serviceAccountName string,
-) (core.PodTemplateSpec, []core.Secret) {
+) (*coreapply.PodTemplateSpecApplyConfiguration, []*coreapply.SecretApplyConfiguration) {
 	container, secret, volumes := composeServiceToContainer(workload, refSlug, projectVolumes, labels)
-	containers := []core.Container{container}
+	containers := []*coreapply.ContainerApplyConfiguration{container}
 	initContainers := composeServiceToInitContainers(container, workload)
-	secrets := []core.Secret{}
+	secrets := []*coreapply.SecretApplyConfiguration{}
 	if secret != nil {
-		secrets = append(secrets, *secret)
+		secrets = append(secrets, secret)
 	}
-	imagePullSecretReference := []core.LocalObjectReference{}
+	imagePullSecretReference := []*coreapply.LocalObjectReferenceApplyConfiguration{}
 	if util.ImagePullSecret(workload.AsCompose().Labels) != nil {
 		imagePullSecret := composeServiceToPullSecret(
 			*util.ImagePullSecret(workload.AsCompose().Labels),
 			workload.Name+refSlug,
 			labels)
-		secrets = append(secrets, *imagePullSecret)
-		imagePullSecretReference = append(imagePullSecretReference, core.LocalObjectReference{Name: imagePullSecret.Name})
+		secrets = append(secrets, imagePullSecret)
+		imagePullSecretReference = append(imagePullSecretReference, coreapply.LocalObjectReference().WithName(*imagePullSecret.Name))
 	}
 	for _, part := range workload.GetParts() {
 		fakeParent := ir.ParentService{Service: *part}
 		c, s, cvs := composeServiceToContainer(&fakeParent, refSlug, projectVolumes, labels)
 		containers = append(containers, c)
 		if s != nil {
-			secrets = append(secrets, *s)
+			secrets = append(secrets, s)
 		}
 		if util.ImagePullSecret(part.AsCompose().Labels) != nil {
 			imagePullSecret := composeServiceToPullSecret(
 				*util.ImagePullSecret(part.AsCompose().Labels),
 				part.Name+refSlug,
 				labels)
-			secrets = append(secrets, *imagePullSecret)
-			imagePullSecretReference = append(imagePullSecretReference, core.LocalObjectReference{Name: imagePullSecret.Name})
+			secrets = append(secrets, imagePullSecret)
+			imagePullSecretReference = append(imagePullSecretReference, coreapply.LocalObjectReference().WithName(*imagePullSecret.Name))
 		}
 		maps.Copy(volumes, cvs)
 	}
@@ -311,54 +264,30 @@ func composeServiceToPodTemplate(
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	volumesArray := []core.Volume{}
+	volumesArray := []*coreapply.VolumeApplyConfiguration{}
 	for _, key := range keys {
 		volumesArray = append(volumesArray, volumes[key])
 	}
 
 	enableServiceLinks := util.GetBoolean(workload.Labels(), "k8ify.enableServiceLinks")
 
-	podSpec := core.PodSpec{
-		EnableServiceLinks: &enableServiceLinks,
-		ImagePullSecrets:   imagePullSecretReference,
-		InitContainers:     initContainers,
-		Containers:         containers,
-		RestartPolicy:      core.RestartPolicyAlways,
-		Volumes:            volumesArray,
-		ServiceAccountName: serviceAccountName,
-		Affinity:           composeServiceToAffinity(&workload.Service),
+	podSpec := coreapply.PodSpec().WithEnableServiceLinks(enableServiceLinks).
+		WithImagePullSecrets(imagePullSecretReference...).WithInitContainers(initContainers...).
+		WithContainers(containers...).WithRestartPolicy(core.RestartPolicyAlways).
+		WithVolumes(volumesArray...).WithAffinity(composeServiceToAffinity(&workload.Service))
+	if serviceAccountName != "" {
+		podSpec.WithServiceAccountName(serviceAccountName)
 	}
-
-	return core.PodTemplateSpec{
-		Spec: podSpec,
-		ObjectMeta: metav1.ObjectMeta{
-			Labels:      labels,
-			Annotations: util.Annotations(workload.Labels(), "Pod"),
-		},
-	}, secrets
+	return coreapply.PodTemplateSpec().WithLabels(labels).
+		WithAnnotations(util.Annotations(workload.Labels(), "Pod")).WithSpec(podSpec), secrets
 }
 
-func composeServiceToAffinity(workload *ir.Service) *core.Affinity {
-	podAntiAffinity := core.PodAntiAffinity{
-		RequiredDuringSchedulingIgnoredDuringExecution: []core.PodAffinityTerm{
-			{
-				LabelSelector: &metav1.LabelSelector{
-					MatchExpressions: []metav1.LabelSelectorRequirement{
-						{
-							Key:      "k8ify.service",
-							Operator: "In",
-							Values:   []string{workload.Name},
-						},
-					},
-				},
-				TopologyKey: "kubernetes.io/hostname", // should be available on pretty much any k8s setup
-			},
-		},
-	}
-	affinity := core.Affinity{
-		PodAntiAffinity: &podAntiAffinity,
-	}
-	return &affinity
+func composeServiceToAffinity(workload *ir.Service) *coreapply.AffinityApplyConfiguration {
+	selector := metaapply.LabelSelector().WithMatchExpressions(
+		metaapply.LabelSelectorRequirement().WithKey("k8ify.service").WithOperator(metav1.LabelSelectorOpIn).WithValues(workload.Name))
+	term := coreapply.PodAffinityTerm().WithLabelSelector(selector).WithTopologyKey("kubernetes.io/hostname")
+	return coreapply.Affinity().WithPodAntiAffinity(
+		coreapply.PodAntiAffinity().WithRequiredDuringSchedulingIgnoredDuringExecution(term))
 }
 
 func composeServiceToContainer(
@@ -366,7 +295,7 @@ func composeServiceToContainer(
 	refSlug string,
 	projectVolumes map[string]*ir.Volume,
 	labels map[string]string,
-) (core.Container, *core.Secret, map[string]core.Volume) {
+) (*coreapply.ContainerApplyConfiguration, *coreapply.SecretApplyConfiguration, map[string]*coreapply.VolumeApplyConfiguration) {
 	composeService := workload.AsCompose()
 
 	volumes, volumeMounts := composeServiceVolumesToK8s(
@@ -383,11 +312,11 @@ func composeServiceToContainer(
 	containerPorts := composeServicePortsToK8sContainerPorts(&workload.Service)
 	resources := composeServiceToResourceRequirements(composeService)
 	secret := composeServiceToSecret(&workload.Service, refSlug, labels)
-	envFrom := []core.EnvFromSource{}
+	envFrom := []*coreapply.EnvFromSourceApplyConfiguration{}
 	if secret != nil {
-		envFrom = append(envFrom, core.EnvFromSource{SecretRef: &core.SecretEnvSource{LocalObjectReference: core.LocalObjectReference{Name: secret.Name}}})
+		envFrom = append(envFrom, coreapply.EnvFromSource().WithSecretRef(coreapply.SecretEnvSource().WithName(*secret.Name)))
 	}
-	env := []core.EnvVar{}
+	env := []*coreapply.EnvVarApplyConfiguration{}
 
 	// We need to iterate over the Environment map in an ordered way, because otherwise the resulting secret references will have a non-deterministic order.
 	// Hence we get the keys first and sort them.
@@ -409,7 +338,8 @@ func composeServiceToContainer(
 				logrus.Warnf("Secret reference '$_secretRef_:%s' has invalid format, should be '$_secretRef_:SECRETNAME:KEY'. Ignoring.", refValue)
 				continue
 			}
-			env = append(env, core.EnvVar{Name: key, ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{LocalObjectReference: core.LocalObjectReference{Name: refStrings[0]}, Key: refStrings[1]}}})
+			env = append(env, coreapply.EnvVar().WithName(key).WithValueFrom(coreapply.EnvVarSource().
+				WithSecretKeyRef(coreapply.SecretKeySelector().WithName(refStrings[0]).WithKey(refStrings[1]))))
 		} else if value != nil && strings.HasPrefix(*value, FieldRefMagic+":") {
 			// we've encountered a fieldRef
 			refValue := (*value)[len(FieldRefMagic)+1:]
@@ -417,72 +347,82 @@ func composeServiceToContainer(
 				logrus.Warnf("FieldRef '$_fieldRef_:%s' has invalid format, should be '$_fieldRef_:PATH'. Ignoring.", refValue)
 				continue
 			}
-			env = append(env, core.EnvVar{Name: key, ValueFrom: &core.EnvVarSource{FieldRef: &core.ObjectFieldSelector{FieldPath: refValue}}})
+			env = append(env, coreapply.EnvVar().WithName(key).WithValueFrom(coreapply.EnvVarSource().
+				WithFieldRef(coreapply.ObjectFieldSelector().WithFieldPath(refValue))))
 		}
 	}
 
-	return core.Container{
-		Name:  composeService.Name + refSlug,
-		Image: composeService.Image,
-		Ports: containerPorts,
-		// We COULD put the environment variables here, but because some of them likely contain sensitive data they are stored in a secret instead
-		// Env:          envVars,
-		// Reference the secret:
-		EnvFrom:         envFrom,
-		Env:             env,
-		VolumeMounts:    volumeMounts,
-		Lifecycle:       lifecycle,
-		LivenessProbe:   livenessProbe,
-		ReadinessProbe:  readinessProbe,
-		StartupProbe:    startupProbe,
-		Resources:       resources,
-		Command:         composeService.Entrypoint, // ENTRYPOINT in Docker == 'entrypoint' in Compose == 'command' in K8s
-		Args:            composeService.Command,    // CMD in Docker == 'command' in Compose == 'args' in K8s
-		ImagePullPolicy: core.PullAlways,
-	}, secret, volumes
+	result := coreapply.Container().WithName(composeService.Name + refSlug).
+		WithEnvFrom(envFrom...).WithEnv(env...).WithVolumeMounts(volumeMounts...).
+		WithResources(resources).WithCommand(composeService.Entrypoint...).WithArgs(composeService.Command...).
+		WithImagePullPolicy(core.PullAlways)
+	if composeService.Image != "" {
+		result.WithImage(composeService.Image)
+	}
+	result.WithPorts(containerPorts...)
+	if lifecycle != nil {
+		result.WithLifecycle(lifecycle)
+	}
+	if livenessProbe != nil {
+		result.WithLivenessProbe(livenessProbe)
+	}
+	if readinessProbe != nil {
+		result.WithReadinessProbe(readinessProbe)
+	}
+	if startupProbe != nil {
+		result.WithStartupProbe(startupProbe)
+	}
+	return result, secret, volumes
 }
 
 func composeServiceToInitContainers(
-	container core.Container,
+	container *coreapply.ContainerApplyConfiguration,
 	workload *ir.ParentService,
-) []core.Container {
-	var initContainers []core.Container
+) []*coreapply.ContainerApplyConfiguration {
+	var initContainers []*coreapply.ContainerApplyConfiguration
 	for _, serviceHook := range workload.AsCompose().PreStart {
-		image := container.Image
+		image := ""
+		if container.Image != nil {
+			image = *container.Image
+		}
 		if serviceHook.Image != "" {
 			image = serviceHook.Image
 		}
-		initContainer := core.Container{
-			Name:            fmt.Sprintf("%s-init-%d", container.Name, len(initContainers)),
-			Image:           image,
-			EnvFrom:         container.EnvFrom,
-			Env:             container.Env,
-			VolumeMounts:    container.VolumeMounts,
-			Resources:       container.Resources,
-			Command:         serviceHook.Command,
-			ImagePullPolicy: core.PullAlways,
+		initContainer := coreapply.Container().WithName(fmt.Sprintf("%s-init-%d", *container.Name, len(initContainers))).
+			WithResources(container.Resources).WithCommand(serviceHook.Command...).
+			WithImagePullPolicy(core.PullAlways)
+		if image != "" {
+			initContainer.WithImage(image)
 		}
+		initContainer.EnvFrom = append(initContainer.EnvFrom, container.EnvFrom...)
+		initContainer.Env = append(initContainer.Env, container.Env...)
+		initContainer.VolumeMounts = append(initContainer.VolumeMounts, container.VolumeMounts...)
 		initContainers = append(initContainers, initContainer)
 	}
 	return initContainers
 }
 
-func serviceSpecToService(refSlug string, workload *ir.Service, serviceSpec core.ServiceSpec, labels map[string]string) core.Service {
+func serviceSpecToService(refSlug string, workload *ir.Service, config PortConfig, ports []*coreapply.ServicePortApplyConfiguration, labels map[string]string) *coreapply.ServiceApplyConfiguration {
 	serviceName := workload.Name + refSlug
 	// We only add the port numbers to the service name if the ports are exposed directly. This is to ensure backwards compatibility with previous versions of k8ify and to keep things neat (not many people will need to expose ports directly).
-	if !serviceSpecIsUnexposedDefault(serviceSpec) {
-		for _, port := range serviceSpec.Ports {
-			serviceName = fmt.Sprintf("%s-%d", serviceName, port.Port)
+	if config != (PortConfig{}) {
+		for _, port := range ports {
+			serviceName = fmt.Sprintf("%s-%d", serviceName, *port.Port)
 		}
 	}
-	service := core.Service{}
-	service.Spec = serviceSpec
-	service.APIVersion = "v1"
-	service.Kind = "Service"
-	service.Name = serviceName
-	service.Labels = labels
-	service.Annotations = util.Annotations(workload.Labels(), "Service")
-	return service
+	spec := coreapply.ServiceSpec().WithSelector(labels)
+	if config.Type != "" {
+		spec.WithType(config.Type)
+	}
+	if config.ExternalTrafficPolicy != "" {
+		spec.WithExternalTrafficPolicy(config.ExternalTrafficPolicy)
+	}
+	if config.HealthCheckNodePort != 0 {
+		spec.WithHealthCheckNodePort(config.HealthCheckNodePort)
+	}
+	spec.WithPorts(ports...)
+	return (&coreapply.ServiceApplyConfiguration{}).WithName(serviceName).WithKind("Service").WithAPIVersion("v1").WithLabels(labels).
+		WithAnnotations(util.Annotations(workload.Labels(), "Service")).WithSpec(spec)
 }
 
 // PortConfig only exists to be used as a map key (we can't use core.ServiceSpec)
@@ -492,49 +432,37 @@ type PortConfig struct {
 	HealthCheckNodePort   int32
 }
 
-func serviceSpecIsUnexposedDefault(serviceSpec core.ServiceSpec) bool {
-	return serviceSpec.Type == "" && serviceSpec.ExternalTrafficPolicy == "" && serviceSpec.HealthCheckNodePort == 0
+func serviceSpecIsUnexposedDefault(serviceSpec *coreapply.ServiceSpecApplyConfiguration) bool {
+	return serviceSpec.Type == nil && serviceSpec.ExternalTrafficPolicy == nil && serviceSpec.HealthCheckNodePort == nil
 }
 
-func composeServiceToServices(refSlug string, workload *ir.Service, servicePorts []core.ServicePort, labels map[string]string) []core.Service {
-	var services []core.Service
-	serviceSpecs := map[PortConfig]core.ServiceSpec{}
+func composeServiceToServices(refSlug string, workload *ir.Service, servicePorts []*coreapply.ServicePortApplyConfiguration, labels map[string]string) []*coreapply.ServiceApplyConfiguration {
+	var services []*coreapply.ServiceApplyConfiguration
+	serviceSpecs := map[PortConfig][]*coreapply.ServicePortApplyConfiguration{}
 
 	for _, servicePort := range servicePorts {
 		portConfig := PortConfig{
-			Type:                  util.ServiceType(workload.Labels(), servicePort.Port),
-			ExternalTrafficPolicy: util.ServiceExternalTrafficPolicy(workload.Labels(), servicePort.Port),
-			HealthCheckNodePort:   util.ServiceHealthCheckNodePort(workload.Labels(), servicePort.Port),
+			Type:                  util.ServiceType(workload.Labels(), *servicePort.Port),
+			ExternalTrafficPolicy: util.ServiceExternalTrafficPolicy(workload.Labels(), *servicePort.Port),
+			HealthCheckNodePort:   util.ServiceHealthCheckNodePort(workload.Labels(), *servicePort.Port),
 		}
-		spec, specExists := serviceSpecs[portConfig]
-		if specExists {
-			spec.Ports = append(serviceSpecs[portConfig].Ports, servicePort)
-			serviceSpecs[portConfig] = spec
-		} else {
-			serviceSpecs[portConfig] = core.ServiceSpec{
-				Selector:              labels,
-				Type:                  portConfig.Type,
-				ExternalTrafficPolicy: portConfig.ExternalTrafficPolicy,
-				HealthCheckNodePort:   portConfig.HealthCheckNodePort,
-				Ports:                 []core.ServicePort{servicePort},
-			}
-		}
+		serviceSpecs[portConfig] = append(serviceSpecs[portConfig], servicePort)
 	}
 
-	for _, serviceSpec := range serviceSpecs {
-		services = append(services, serviceSpecToService(refSlug, workload, serviceSpec, labels))
+	for config, ports := range serviceSpecs {
+		services = append(services, serviceSpecToService(refSlug, workload, config, ports, labels))
 	}
 
 	return services
 }
 
-func composeServiceToServiceMonitors(refSlug string, workload *ir.ParentService, servicePorts []core.ServicePort, labels map[string]string) ([]unstructured.Unstructured, []core.Secret) {
+func composeServiceToServiceMonitors(refSlug string, workload *ir.ParentService, servicePorts []*coreapply.ServicePortApplyConfiguration, labels map[string]string) ([]unstructured.Unstructured, []*coreapply.SecretApplyConfiguration) {
 	if len(servicePorts) == 0 {
-		return []unstructured.Unstructured{}, []core.Secret{}
+		return []unstructured.Unstructured{}, nil
 	}
 	config := ir.ServiceMonitorConfigPointer(workload.Labels())
 	if config == nil {
-		return []unstructured.Unstructured{}, []core.Secret{}
+		return []unstructured.Unstructured{}, nil
 	}
 
 	resourceName := workload.Name + refSlug
@@ -550,11 +478,7 @@ func composeServiceToServiceMonitors(refSlug string, workload *ir.ParentService,
 		}
 	}
 	for i := range secrets {
-		secrets[i].TypeMeta = metav1.TypeMeta{
-			Kind:       "Secret",
-			APIVersion: "v1",
-		}
-		secrets[i].Labels = labels
+		secrets[i].WithLabels(labels)
 	}
 	return []unstructured.Unstructured{
 		{
@@ -577,15 +501,11 @@ func composeServiceToServiceMonitors(refSlug string, workload *ir.ParentService,
 	}, secrets
 }
 
-func createServiceMonitorEndpoint(name string, servicePorts []core.ServicePort, config *ir.ServiceMonitorConfig, labels map[string]string) (map[string]interface{}, []core.Secret) {
+func createServiceMonitorEndpoint(name string, servicePorts []*coreapply.ServicePortApplyConfiguration, config *ir.ServiceMonitorConfig, labels map[string]string) (map[string]interface{}, []*coreapply.SecretApplyConfiguration) {
 	endpoint := createEndpointConf(config, servicePorts)
 	secretName := name + "-servicemonitor-" + endpoint["port"].(string)
-	secret := core.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: secretName,
-		},
-		StringData: map[string]string{},
-	}
+	secret := (&coreapply.SecretApplyConfiguration{}).WithName(secretName).WithKind("Secret").WithAPIVersion("v1")
+	secret.StringData = map[string]string{}
 
 	basicAuth, basicAuthEntries := createBasicAuthForEndpoint(secretName, labels)
 	if basicAuth != nil {
@@ -599,7 +519,7 @@ func createServiceMonitorEndpoint(name string, servicePorts []core.ServicePort, 
 	}
 	secret.StringData = util.AppendMap(secret.StringData, tlsConfigEntries)
 
-	var secretsList []core.Secret
+	var secretsList []*coreapply.SecretApplyConfiguration
 	if len(secret.StringData) > 0 {
 		secretsList = append(secretsList, secret)
 	}
@@ -607,10 +527,10 @@ func createServiceMonitorEndpoint(name string, servicePorts []core.ServicePort, 
 	return endpoint, secretsList
 }
 
-func createEndpointConf(config *ir.ServiceMonitorConfig, servicePorts []core.ServicePort) map[string]interface{} {
+func createEndpointConf(config *ir.ServiceMonitorConfig, servicePorts []*coreapply.ServicePortApplyConfiguration) map[string]interface{} {
 	endpoint := map[string]interface{}{
 		"interval": "30s",
-		"port":     servicePorts[0].Name,
+		"port":     *servicePorts[0].Name,
 		"path":     "/actuator/metrics",
 		"scheme":   "http",
 	}
@@ -626,8 +546,8 @@ func createEndpointConf(config *ir.ServiceMonitorConfig, servicePorts []core.Ser
 	if config.EndpointName != nil {
 		found := false
 		for _, servicePort := range servicePorts {
-			if servicePort.Name == *config.EndpointName {
-				endpoint["port"] = servicePort.Name
+			if *servicePort.Name == *config.EndpointName {
+				endpoint["port"] = *servicePort.Name
 				found = true
 				break
 			}
@@ -712,11 +632,11 @@ func secretKeySelector(secretName string, secretKey string) map[string]interface
 	}
 }
 
-func composeServiceToIngress(workload *ir.ParentService, refSlug string, services []core.Service, labels map[string]string, targetCfg ir.TargetCfg) *networking.Ingress {
-	var service *core.Service
+func composeServiceToIngress(workload *ir.ParentService, refSlug string, services []*coreapply.ServiceApplyConfiguration, labels map[string]string, targetCfg ir.TargetCfg) *networkingapply.IngressApplyConfiguration {
+	var service *coreapply.ServiceApplyConfiguration
 	for _, s := range services {
 		if serviceSpecIsUnexposedDefault(s.Spec) {
-			service = &s // This only works since Go 1.22
+			service = s
 		}
 	}
 	if service == nil {
@@ -726,8 +646,8 @@ func composeServiceToIngress(workload *ir.ParentService, refSlug string, service
 	workloads := []*ir.Service{&workload.Service}
 	workloads = append(workloads, workload.GetParts()...)
 
-	var ingressRules []networking.IngressRule
-	var ingressTLSs []networking.IngressTLS
+	var ingressRules []*networkingapply.IngressRuleApplyConfiguration
+	var ingressTLSs []*networkingapply.IngressTLSApplyConfiguration
 
 	for _, w := range workloads {
 		for i, port := range w.GetPorts() {
@@ -740,47 +660,18 @@ func composeServiceToIngress(workload *ir.ParentService, refSlug string, service
 			}
 
 			if host, ok := ingressConfig["host"]; ok {
-				serviceBackendPort := networking.ServiceBackendPort{
-					Number: int32(port.ServicePort),
-				}
-
-				ingressServiceBackend := networking.IngressServiceBackend{
-					Name: service.Name,
-					Port: serviceBackendPort,
-				}
-
-				ingressBackend := networking.IngressBackend{
-					Service: &ingressServiceBackend,
-				}
-
-				pathType := networking.PathTypePrefix
-				path := networking.HTTPIngressPath{
-					PathType: &pathType,
-					Path:     "/",
-					Backend:  ingressBackend,
-				}
-
-				httpIngressRuleValue := networking.HTTPIngressRuleValue{
-					Paths: []networking.HTTPIngressPath{path},
-				}
-
-				ingressRuleValue := networking.IngressRuleValue{
-					HTTP: &httpIngressRuleValue,
-				}
-
-				ingressRules = append(ingressRules, networking.IngressRule{
-					Host:             host,
-					IngressRuleValue: ingressRuleValue,
-				})
+				backend := networkingapply.IngressBackend().WithService(
+					networkingapply.IngressServiceBackend().WithName(*service.Name).
+						WithPort(networkingapply.ServiceBackendPort().WithNumber(int32(port.ServicePort))))
+				path := networkingapply.HTTPIngressPath().WithPathType(networking.PathTypePrefix).WithPath("/").WithBackend(backend)
+				ingressRules = append(ingressRules, networkingapply.IngressRule().WithHost(host).
+					WithHTTP(networkingapply.HTTPIngressRuleValue().WithPaths(path)))
 
 				if targetCfg.IsSubdomainOfAppsDomain(host) {
 					// special case: With an empty TLS configuration the ingress uses the cluster-wide apps domain wildcard certificate
-					ingressTLSs = append(ingressTLSs, networking.IngressTLS{})
+					ingressTLSs = append(ingressTLSs, networkingapply.IngressTLS())
 				} else {
-					ingressTLSs = append(ingressTLSs, networking.IngressTLS{
-						Hosts:      []string{host},
-						SecretName: workload.Name + refSlug,
-					})
+					ingressTLSs = append(ingressTLSs, networkingapply.IngressTLS().WithHosts(host).WithSecretName(workload.Name+refSlug))
 				}
 			}
 		}
@@ -790,21 +681,12 @@ func composeServiceToIngress(workload *ir.ParentService, refSlug string, service
 		return nil
 	}
 
-	ingress := networking.Ingress{}
-	ingress.APIVersion = "networking.k8s.io/v1"
-	ingress.Kind = "Ingress"
-	ingress.Name = workload.Name + refSlug
-	ingress.Labels = labels
-	ingress.Annotations = util.Annotations(workload.Labels(), "Ingress")
-	ingress.Spec = networking.IngressSpec{
-		Rules: ingressRules,
-		TLS:   ingressTLSs,
-	}
-
-	return &ingress
+	return (&networkingapply.IngressApplyConfiguration{}).WithName(workload.Name + refSlug).WithKind("Ingress").WithAPIVersion("networking.k8s.io/v1").WithLabels(labels).
+		WithAnnotations(util.Annotations(workload.Labels(), "Ingress")).
+		WithSpec(networkingapply.IngressSpec().WithRules(ingressRules...).WithTLS(ingressTLSs...))
 }
 
-func composeServiceToProbe(config map[string]string, port intstr.IntOrString) *core.Probe {
+func composeServiceToProbe(config map[string]string, port intstr.IntOrString) *coreapply.ProbeApplyConfiguration {
 	if enabledStr, ok := config["enabled"]; ok {
 		if !util.IsTruthy(enabledStr) {
 			return nil
@@ -829,30 +711,31 @@ func composeServiceToProbe(config map[string]string, port intstr.IntOrString) *c
 	successThreshold := util.ConfigGetInt32(config, "successThreshold", 1)
 	failureThreshold := util.ConfigGetInt32(config, "failureThreshold", 3)
 
-	probeHandler := core.ProbeHandler{}
+	probe := coreapply.Probe()
+	if periodSeconds != 0 {
+		probe.WithPeriodSeconds(periodSeconds)
+	}
+	if timeoutSeconds != 0 {
+		probe.WithTimeoutSeconds(timeoutSeconds)
+	}
+	if successThreshold != 0 {
+		probe.WithSuccessThreshold(successThreshold)
+	}
+	if failureThreshold != 0 {
+		probe.WithFailureThreshold(failureThreshold)
+	}
+	if initialDelaySeconds != 0 {
+		probe.WithInitialDelaySeconds(initialDelaySeconds)
+	}
 	if path == "" {
-		probeHandler.TCPSocket = &core.TCPSocketAction{
-			Port: port,
-		}
+		probe.WithTCPSocket(coreapply.TCPSocketAction().WithPort(port))
 	} else {
-		probeHandler.HTTPGet = &core.HTTPGetAction{
-			Path:   path,
-			Port:   port,
-			Scheme: scheme,
-		}
+		probe.WithHTTPGet(coreapply.HTTPGetAction().WithPath(path).WithPort(port).WithScheme(scheme))
 	}
-
-	return &core.Probe{
-		ProbeHandler:        probeHandler,
-		PeriodSeconds:       periodSeconds,
-		TimeoutSeconds:      timeoutSeconds,
-		InitialDelaySeconds: initialDelaySeconds,
-		SuccessThreshold:    successThreshold,
-		FailureThreshold:    failureThreshold,
-	}
+	return probe
 }
 
-func composeServiceToProbes(workload *ir.Service) (*core.Probe, *core.Probe, *core.Probe) {
+func composeServiceToProbes(workload *ir.Service) (*coreapply.ProbeApplyConfiguration, *coreapply.ProbeApplyConfiguration, *coreapply.ProbeApplyConfiguration) {
 	composeService := workload.AsCompose()
 	if len(composeService.Ports) == 0 {
 		return nil, nil, nil
@@ -887,7 +770,7 @@ func composeServiceToProbes(workload *ir.Service) (*core.Probe, *core.Probe, *co
 	return livenessProbe, readinessProbe, startupProbe
 }
 
-func composeServiceToLifecycle(workload *ir.Service) *core.Lifecycle {
+func composeServiceToLifecycle(workload *ir.Service) *coreapply.LifecycleApplyConfiguration {
 	composeService := workload.AsCompose()
 	if len(composeService.PreStop) == 0 {
 		return nil
@@ -898,16 +781,11 @@ func composeServiceToLifecycle(workload *ir.Service) *core.Lifecycle {
 
 	cmd := composeService.PreStop[0]
 
-	return &core.Lifecycle{
-		PreStop: &core.LifecycleHandler{
-			Exec: &core.ExecAction{
-				Command: cmd.Command,
-			},
-		},
-	}
+	return coreapply.Lifecycle().WithPreStop(coreapply.LifecycleHandler().
+		WithExec(coreapply.ExecAction().WithCommand(cmd.Command...)))
 }
 
-func composeServiceToResourceRequirements(composeService composeTypes.ServiceConfig) core.ResourceRequirements {
+func composeServiceToResourceRequirements(composeService composeTypes.ServiceConfig) *coreapply.ResourceRequirementsApplyConfiguration {
 	requestsMap := core.ResourceList{}
 	limitsMap := core.ResourceList{}
 
@@ -939,9 +817,12 @@ func composeServiceToResourceRequirements(composeService composeTypes.ServiceCon
 		}
 	}
 
-	resources := core.ResourceRequirements{
-		Requests: requestsMap,
-		Limits:   limitsMap,
+	resources := coreapply.ResourceRequirements()
+	if len(requestsMap) > 0 {
+		resources.WithRequests(requestsMap)
+	}
+	if len(limitsMap) > 0 {
+		resources.WithLimits(limitsMap)
 	}
 	return resources
 }
@@ -1035,7 +916,7 @@ func ComposeServiceToK8s(ref string, workload *ir.ParentService, projectVolumes 
 	// All shared (rwx) volumes used by the service, no matter if the service is a StatefulSet or a Deployment, must be
 	// turned into PersistentVolumeClaims. Note that since these volumes are shared, the same PersistentVolumeClaim might
 	// be generated by multiple compose services. Objects.Append() takes care of deduplication.
-	pvcs := []core.PersistentVolumeClaim{}
+	pvcs := []*coreapply.PersistentVolumeClaimApplyConfiguration{}
 	for _, vol := range rwxVolumes {
 		pvcs = append(pvcs, ComposeSharedVolumeToK8s(ref, vol))
 	}
@@ -1045,7 +926,7 @@ func ComposeServiceToK8s(ref string, workload *ir.ParentService, projectVolumes 
 		// rwo volumes mean that we can only have one instance of the service, hence StatefulSet is the right choice.
 		// Technically we might have multiple instances with a StatefulSet but then every instance gets its own volume,
 		// ensuring that each volume remains rwo
-		pvcs := []core.PersistentVolumeClaim{}
+		pvcs := []*coreapply.PersistentVolumeClaimApplyConfiguration{}
 		for _, vol := range rwoVolumes {
 			pvcs = append(pvcs, composeVolumeToPvc(vol.Name, labels, vol))
 		}
@@ -1057,7 +938,7 @@ func ComposeServiceToK8s(ref string, workload *ir.ParentService, projectVolumes 
 			pvcs,
 			labels,
 		)
-		objects.StatefulSets = []apps.StatefulSet{statefulset}
+		objects.StatefulSets = []*appsapply.StatefulSetApplyConfiguration{statefulset}
 		objects.Secrets = append(objects.Secrets, secrets...)
 	} else {
 		deployment, secrets := composeServiceToDeployment(
@@ -1066,28 +947,24 @@ func ComposeServiceToK8s(ref string, workload *ir.ParentService, projectVolumes 
 			projectVolumes,
 			labels,
 		)
-		objects.Deployments = []apps.Deployment{deployment}
+		objects.Deployments = []*appsapply.DeploymentApplyConfiguration{deployment}
 		objects.Secrets = append(objects.Secrets, secrets...)
 	}
 
 	podDisruptionBudget := composeServiceToPodDisruptionBudget(&workload.Service, refSlug, labels)
-	if podDisruptionBudget == nil {
-		objects.PodDisruptionBudgets = []v1.PodDisruptionBudget{}
-	} else {
-		objects.PodDisruptionBudgets = []v1.PodDisruptionBudget{*podDisruptionBudget}
+	if podDisruptionBudget != nil {
+		objects.PodDisruptionBudgets = []*policyapply.PodDisruptionBudgetApplyConfiguration{podDisruptionBudget}
 	}
 
 	ingress := composeServiceToIngress(workload, refSlug, objects.Services, labels, targetCfg)
-	if ingress == nil {
-		objects.Ingresses = []networking.Ingress{}
-	} else {
-		objects.Ingresses = []networking.Ingress{*ingress}
+	if ingress != nil {
+		objects.Ingresses = []*networkingapply.IngressApplyConfiguration{ingress}
 	}
 
 	return objects
 }
 
-func ComposeSharedVolumeToK8s(ref string, volume *ir.Volume) core.PersistentVolumeClaim {
+func ComposeSharedVolumeToK8s(ref string, volume *ir.Volume) *coreapply.PersistentVolumeClaimApplyConfiguration {
 	refSlug := toRefSlug(util.SanitizeWithMinLength(ref, 4), volume)
 	labels := make(map[string]string)
 	labels["k8ify.volume"] = volume.Name
@@ -1101,68 +978,45 @@ func ComposeSharedVolumeToK8s(ref string, volume *ir.Volume) core.PersistentVolu
 	return pvc
 }
 
-func composeVolumeToPvc(name string, labels map[string]string, volume *ir.Volume) core.PersistentVolumeClaim {
+func composeVolumeToPvc(name string, labels map[string]string, volume *ir.Volume) *coreapply.PersistentVolumeClaimApplyConfiguration {
 	name = util.Sanitize(name)
 	accessMode := core.ReadWriteOnce
 	if volume.IsShared() {
 		accessMode = core.ReadWriteMany
 	}
 
-	return core.PersistentVolumeClaim{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "v1",
-			Kind:       "PersistentVolumeClaim",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   name,
-			Labels: labels,
-		},
-		Spec: core.PersistentVolumeClaimSpec{
-			AccessModes: []core.PersistentVolumeAccessMode{accessMode},
-			Resources: core.VolumeResourceRequirements{
-				Requests: core.ResourceList{
-					"storage": volume.Size("1G"),
-				},
-			},
-			StorageClassName: util.StorageClass(volume.Labels()),
-		},
+	spec := coreapply.PersistentVolumeClaimSpec().WithAccessModes(accessMode).
+		WithResources(coreapply.VolumeResourceRequirements().WithRequests(core.ResourceList{"storage": volume.Size("1G")}))
+	if storageClass := util.StorageClass(volume.Labels()); storageClass != nil {
+		spec.WithStorageClassName(*storageClass)
 	}
+	return (&coreapply.PersistentVolumeClaimApplyConfiguration{}).WithName(name).WithKind("PersistentVolumeClaim").WithAPIVersion("v1").WithLabels(labels).WithSpec(spec)
 }
 
-func composeServiceToPodDisruptionBudget(workload *ir.Service, refSlug string, labels map[string]string) *v1.PodDisruptionBudget {
+func composeServiceToPodDisruptionBudget(workload *ir.Service, refSlug string, labels map[string]string) *policyapply.PodDisruptionBudgetApplyConfiguration {
 	replicas := composeServiceToReplicas(workload.AsCompose())
 	if replicas == nil || *replicas <= 1 {
 		return nil
 	}
 
-	podDisruptionBudget := v1.PodDisruptionBudget{}
-	podDisruptionBudget.APIVersion = "policy/v1"
-	podDisruptionBudget.Kind = "PodDisruptionBudget"
-	podDisruptionBudget.Name = workload.Name + refSlug
-	podDisruptionBudget.Labels = labels
-	podDisruptionBudget.Annotations = util.Annotations(workload.Labels(), podDisruptionBudget.Kind)
-	maxUnavailable := intstr.FromString("50%")
-	podDisruptionBudget.Spec = v1.PodDisruptionBudgetSpec{
-		MaxUnavailable: &maxUnavailable,
-		Selector: &metav1.LabelSelector{
-			MatchLabels: labels,
-		},
-	}
-	return &podDisruptionBudget
+	return (&policyapply.PodDisruptionBudgetApplyConfiguration{}).WithName(workload.Name + refSlug).WithKind("PodDisruptionBudget").WithAPIVersion("policy/v1").WithLabels(labels).
+		WithAnnotations(util.Annotations(workload.Labels(), "PodDisruptionBudget")).
+		WithSpec(policyapply.PodDisruptionBudgetSpec().WithMaxUnavailable(intstr.FromString("50%")).
+			WithSelector(metaapply.LabelSelector().WithMatchLabels(labels)))
 }
 
 // Objects combines all possible resources the conversion process could produce
 type Objects struct {
 	// Deployments
 	CiliumNetworkPolicies  []unstructured.Unstructured
-	Deployments            []apps.Deployment
-	StatefulSets           []apps.StatefulSet
-	Services               []core.Service
-	PersistentVolumeClaims []core.PersistentVolumeClaim
-	Secrets                []core.Secret // You don't have to create secrets for all values. A reference is also possible with _ref_ and _secretRef_.
+	Deployments            []*appsapply.DeploymentApplyConfiguration
+	StatefulSets           []*appsapply.StatefulSetApplyConfiguration
+	Services               []*coreapply.ServiceApplyConfiguration
+	PersistentVolumeClaims []*coreapply.PersistentVolumeClaimApplyConfiguration
+	Secrets                []*coreapply.SecretApplyConfiguration // You don't have to create secrets for all values. A reference is also possible with _ref_ and _secretRef_.
 	ServiceMonitors        []unstructured.Unstructured
-	Ingresses              []networking.Ingress
-	PodDisruptionBudgets   []v1.PodDisruptionBudget
+	Ingresses              []*networkingapply.IngressApplyConfiguration
+	PodDisruptionBudgets   []*policyapply.PodDisruptionBudgetApplyConfiguration
 	Others                 []unstructured.Unstructured
 }
 
@@ -1171,12 +1025,12 @@ func (o Objects) Append(other Objects) Objects {
 	pvcs := o.PersistentVolumeClaims
 	nameSet := make(map[string]bool)
 	for _, pvc := range pvcs {
-		nameSet[pvc.Name] = true
+		nameSet[*pvc.Name] = true
 	}
 	for _, pvc := range other.PersistentVolumeClaims {
-		if !nameSet[pvc.Name] {
+		if !nameSet[*pvc.Name] {
 			pvcs = append(pvcs, pvc)
-			nameSet[pvc.Name] = true
+			nameSet[*pvc.Name] = true
 		}
 	}
 

@@ -11,8 +11,3 @@ spec:
     matchLabels:
       k8ify.ref-slug: oasp
       k8ify.service: nginx
-status:
-  currentHealthy: 0
-  desiredHealthy: 0
-  disruptionsAllowed: 0
-  expectedPods: 0

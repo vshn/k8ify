@@ -10,7 +10,7 @@ import (
 	"github.com/vshn/k8ify/internal"
 	"github.com/vshn/k8ify/pkg/converter"
 	"github.com/vshn/k8ify/pkg/util"
-	core "k8s.io/api/core/v1"
+	core "k8s.io/client-go/applyconfigurations/core/v1"
 )
 
 func PatchEncryptedVolumeSchemeAppuioCloudscale(targetCfg ir.TargetCfg, config internal.Config, objects converter.Objects) converter.Objects {
@@ -24,23 +24,19 @@ func PatchEncryptedVolumeSchemeAppuioCloudscale(targetCfg ir.TargetCfg, config i
 }
 
 func patchEncryptedVolumeScheme(config internal.Config, objects converter.Objects) converter.Objects {
-	luksSecrets := []core.Secret{}
+	luksSecrets := []*core.SecretApplyConfiguration{}
 	for _, pvc := range objects.PersistentVolumeClaims {
 		if pvc.Spec.StorageClassName != nil && (*pvc.Spec.StorageClassName == "ssd-encrypted" || *pvc.Spec.StorageClassName == "bulk-encrypted") {
-			name := fmt.Sprintf("%s-luks-key", pvc.Name)
+			name := fmt.Sprintf("%s-luks-key", *pvc.Name)
 			envVarName := strings.ReplaceAll(name, "-", "_") + "_" + config.Env
 			stringData := make(map[string]string)
 			stringData["luksKey"] = util.GetEnvValueCaseInsensitive(envVarName)
 			if stringData["luksKey"] == "" {
-				logrus.Errorf("Volume '%s' is encrypted but no luksKey found. Use command 'pwgen -s 100 1' to generate luksKey and put it into environment variable '%s' (case insensitive). Continuing.", pvc.Name, envVarName)
+				logrus.Errorf("Volume '%s' is encrypted but no luksKey found. Use command 'pwgen -s 100 1' to generate luksKey and put it into environment variable '%s' (case insensitive). Continuing.", *pvc.Name, envVarName)
 				continue
 			}
-			luksSecret := core.Secret{}
-			luksSecret.APIVersion = "v1"
-			luksSecret.Kind = "Secret"
-			luksSecret.Name = name
-			luksSecret.Labels = pvc.Labels
-			luksSecret.StringData = stringData
+			luksSecret := (&core.SecretApplyConfiguration{}).WithName(name).WithKind("Secret").WithAPIVersion("v1").
+				WithLabels(pvc.Labels).WithStringData(stringData)
 			luksSecrets = append(luksSecrets, luksSecret)
 		}
 	}
@@ -51,20 +47,16 @@ func patchEncryptedVolumeScheme(config internal.Config, objects converter.Object
 	for _, statefulSet := range objects.StatefulSets {
 		for _, vcTemplate := range statefulSet.Spec.VolumeClaimTemplates {
 			if vcTemplate.Spec.StorageClassName != nil && (*vcTemplate.Spec.StorageClassName == "ssd-encrypted" || *vcTemplate.Spec.StorageClassName == "bulk-encrypted") {
-				name := fmt.Sprintf("%s-%s-%s-luks-key", vcTemplate.Name, statefulSet.Name, "0")
+				name := fmt.Sprintf("%s-%s-%s-luks-key", *vcTemplate.Name, *statefulSet.Name, "0")
 				envVarName := strings.ReplaceAll(name, "-", "_") + "_" + config.Env
 				stringData := make(map[string]string)
 				stringData["luksKey"] = util.GetEnvValueCaseInsensitive(envVarName)
 				if stringData["luksKey"] == "" {
-					logrus.Errorf("Volume '%s' is encrypted but no luksKey found. Use command 'pwgen -s 100 1' to generate luksKey and put it into environment variable '%s' (case insensitive). Continuing.", vcTemplate.Name, envVarName)
+					logrus.Errorf("Volume '%s' is encrypted but no luksKey found. Use command 'pwgen -s 100 1' to generate luksKey and put it into environment variable '%s' (case insensitive). Continuing.", *vcTemplate.Name, envVarName)
 					continue
 				}
-				luksSecret := core.Secret{}
-				luksSecret.APIVersion = "v1"
-				luksSecret.Kind = "Secret"
-				luksSecret.Name = name
-				luksSecret.Labels = vcTemplate.Labels
-				luksSecret.StringData = stringData
+				luksSecret := (&core.SecretApplyConfiguration{}).WithName(name).WithKind("Secret").WithAPIVersion("v1").
+					WithLabels(vcTemplate.Labels).WithStringData(stringData)
 				luksSecrets = append(luksSecrets, luksSecret)
 			}
 		}

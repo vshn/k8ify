@@ -107,4 +107,3 @@ spec:
       - name: webdata
         persistentVolumeClaim:
           claimName: webdata-oasp
-status: {}

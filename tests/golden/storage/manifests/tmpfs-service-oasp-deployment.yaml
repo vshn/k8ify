@@ -41,4 +41,3 @@ spec:
       volumes:
       - emptyDir: {}
         name: tmpfs-service-tmpfs-tmp
-status: {}
