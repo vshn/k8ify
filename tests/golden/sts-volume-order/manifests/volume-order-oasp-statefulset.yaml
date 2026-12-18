@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  labels:
+    k8ify.ref-slug: oasp
+    k8ify.service: volume-order
+  name: volume-order-oasp
+spec:
+  selector:
+    matchLabels:
+      k8ify.ref-slug: oasp
+      k8ify.service: volume-order
+  serviceName: volume-order-oasp
+  template:
+    metadata:
+      labels:
+        k8ify.ref-slug: oasp
+        k8ify.service: volume-order
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchExpressions:
+              - key: k8ify.service
+                operator: In
+                values:
+                - volume-order
+            topologyKey: kubernetes.io/hostname
+      containers:
+      - image: placeholder
+        imagePullPolicy: Always
+        name: volume-order-oasp
+        resources: {}
+        volumeMounts:
+        - mountPath: /opt/vol1
+          name: vol1
+        - mountPath: /opt/vol2
+          name: vol2
+      enableServiceLinks: false
+      restartPolicy: Always
+  volumeClaimTemplates:
+  - apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      labels:
+        k8ify.ref-slug: oasp
+        k8ify.service: volume-order
+      name: vol1
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 50Mi
+  - apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      labels:
+        k8ify.ref-slug: oasp
+        k8ify.service: volume-order
+      name: vol2
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 20Mi

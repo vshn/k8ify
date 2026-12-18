@@ -1,0 +1,14 @@
+services:
+  volume-order:
+    image: placeholder
+    volumes:
+      - "vol1:/opt/vol1"
+      - "vol2:/opt/vol2"
+
+volumes:
+  vol1:
+    labels:
+      k8ify.size: "50M"
+  vol2:
+    labels:
+      k8ify.size: "20M"
