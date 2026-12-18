@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 
@@ -224,6 +225,7 @@ func composeServiceToPodTemplate(
 	labels map[string]string,
 	serviceAccountName string,
 ) (*coreapply.PodTemplateSpecApplyConfiguration, []*coreapply.SecretApplyConfiguration) {
+
 	container, secret, volumes := composeServiceToContainer(workload, refSlug, projectVolumes, labels)
 	containers := []*coreapply.ContainerApplyConfiguration{container}
 	initContainers := composeServiceToInitContainers(container, workload)
@@ -920,6 +922,7 @@ func ComposeServiceToK8s(ref string, workload *ir.ParentService, projectVolumes 
 	for _, vol := range rwxVolumes {
 		pvcs = append(pvcs, ComposeSharedVolumeToK8s(ref, vol))
 	}
+	sortPersistentVolumeClaims(pvcs)
 	objects.PersistentVolumeClaims = pvcs
 
 	if len(rwoVolumes) > 0 {
@@ -930,6 +933,7 @@ func ComposeServiceToK8s(ref string, workload *ir.ParentService, projectVolumes 
 		for _, vol := range rwoVolumes {
 			pvcs = append(pvcs, composeVolumeToPvc(vol.Name, labels, vol))
 		}
+		sortPersistentVolumeClaims(pvcs)
 
 		statefulset, secrets := composeServiceToStatefulSet(
 			workload,
@@ -1046,4 +1050,10 @@ func (o Objects) Append(other Objects) Objects {
 		PodDisruptionBudgets:   append(o.PodDisruptionBudgets, other.PodDisruptionBudgets...),
 		Others:                 append(o.Others, other.Others...),
 	}
+}
+
+func sortPersistentVolumeClaims(pvcs []*coreapply.PersistentVolumeClaimApplyConfiguration) {
+	slices.SortFunc(pvcs, func(a, b *coreapply.PersistentVolumeClaimApplyConfiguration) int {
+		return strings.Compare(ptr.Deref(a.Name, ""), ptr.Deref(b.Name, ""))
+	})
 }
