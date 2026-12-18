@@ -11,22 +11,13 @@ import (
 
 	"github.com/sirupsen/logrus"
 
-	apps "k8s.io/api/apps/v1"
-	core "k8s.io/api/core/v1"
+	apps "k8s.io/client-go/applyconfigurations/apps/v1"
+	core "k8s.io/client-go/applyconfigurations/core/v1"
 )
 
 var (
 	emptyHash = sha256.New().Sum(nil)
 )
-
-func addAnnotations(annotations *map[string]string, addAnnotations map[string]string) {
-	if *annotations == nil {
-		*annotations = make(map[string]string)
-	}
-	for k, v := range addAnnotations {
-		(*annotations)[k] = v
-	}
-}
 
 func isModifiedImage(image string, modifiedImages []string) bool {
 	for _, modifiedImage := range modifiedImages {
@@ -46,17 +37,17 @@ func isModifiedImage(image string, modifiedImages []string) bool {
 	return false
 }
 
-func getSecretByName(secrets []core.Secret, name string) (*core.Secret, error) {
+func getSecretByName(secrets []*core.SecretApplyConfiguration, name string) (*core.SecretApplyConfiguration, error) {
 	for i := range secrets {
-		if secrets[i].Name == name {
-			return &secrets[i], nil
+		if secrets[i] != nil && secrets[i].Name != nil && *secrets[i].Name == name {
+			return secrets[i], nil
 		}
 	}
 	return nil, fmt.Errorf("secret %q not found", name)
 }
 
 // We sort beforehand to not depend on the order of key-value entries
-func hashSecret(secret *core.Secret, hasher hash.Hash) {
+func hashSecret(secret *core.SecretApplyConfiguration, hasher hash.Hash) {
 	sortedKeys := slices.Collect(maps.Keys(secret.StringData))
 	slices.Sort(sortedKeys)
 
@@ -66,23 +57,23 @@ func hashSecret(secret *core.Secret, hasher hash.Hash) {
 	}
 }
 
-func hashSecrets(secrets []*core.Secret, hasher hash.Hash) {
+func hashSecrets(secrets []*core.SecretApplyConfiguration, hasher hash.Hash) {
 	for _, secret := range secrets {
 		hashSecret(secret, hasher)
 	}
 }
 
-func patchPodTemplate(template *core.PodTemplateSpec, secrets []core.Secret, modifiedImages []string, forceRestartAnnotation map[string]string) {
-	matchingSecrets := []*core.Secret{}
+func patchPodTemplate(template *core.PodTemplateSpecApplyConfiguration, secrets []*core.SecretApplyConfiguration, modifiedImages []string, forceRestartAnnotation map[string]string) {
+	matchingSecrets := []*core.SecretApplyConfiguration{}
 	modified := false
 	for _, container := range template.Spec.Containers {
 		for _, env := range container.EnvFrom {
 			if env.SecretRef == nil {
 				continue
 			}
-			secret, err := getSecretByName(secrets, env.SecretRef.Name)
+			secret, err := getSecretByName(secrets, *env.SecretRef.Name)
 			if err != nil {
-				logrus.Infof("Container %q: %s", container.Name, err.Error())
+				logrus.Infof("Container %v: %s", container.Name, err.Error())
 				continue
 			}
 			matchingSecrets = append(matchingSecrets, secret)
@@ -91,20 +82,20 @@ func patchPodTemplate(template *core.PodTemplateSpec, secrets []core.Secret, mod
 			if env.ValueFrom == nil || env.ValueFrom.SecretKeyRef == nil {
 				continue
 			}
-			secret, err := getSecretByName(secrets, env.ValueFrom.SecretKeyRef.Name)
+			secret, err := getSecretByName(secrets, *env.ValueFrom.SecretKeyRef.Name)
 			if err != nil {
-				logrus.Infof("Container %q: %s", container.Name, err.Error())
+				logrus.Infof("Container %v: %s", container.Name, err.Error())
 				continue
 			}
 			matchingSecrets = append(matchingSecrets, secret)
 		}
-		if isModifiedImage(container.Image, modifiedImages) {
+		if isModifiedImage(*container.Image, modifiedImages) {
 			modified = true
 		}
 	}
 	if template.Spec.ImagePullSecrets != nil {
 		for _, auth := range template.Spec.ImagePullSecrets {
-			secret, err := getSecretByName(secrets, auth.Name)
+			secret, err := getSecretByName(secrets, *auth.Name)
 			if err != nil {
 				logrus.Infof("ImagePullSecret: %s", err.Error())
 				continue
@@ -117,25 +108,23 @@ func patchPodTemplate(template *core.PodTemplateSpec, secrets []core.Secret, mod
 	hashSecrets(matchingSecrets, hasher)
 	hashSum := hasher.Sum(nil)
 	if !bytes.Equal(hashSum, emptyHash) {
-		addAnnotations(&template.Annotations, map[string]string{
+		template.WithAnnotations(map[string]string{
 			"k8ify.restart-trigger-config": fmt.Sprintf("%x", hashSum),
 		})
 	}
 	if modified {
-		addAnnotations(&template.Annotations, forceRestartAnnotation)
+		template.WithAnnotations(forceRestartAnnotation)
 	}
 }
 
-func PatchDeployments(deployments []apps.Deployment, modifiedImages []string, secrets []core.Secret, forceRestartAnnotation map[string]string) {
-	// don't use 'range', getting a pointer to an array element does not work with 'range'
-	for i := 0; i < len(deployments); i++ {
-		patchPodTemplate(&deployments[i].Spec.Template, secrets, modifiedImages, forceRestartAnnotation)
+func PatchDeployments(deployments []*apps.DeploymentApplyConfiguration, modifiedImages []string, secrets []*core.SecretApplyConfiguration, forceRestartAnnotation map[string]string) {
+	for _, deployment := range deployments {
+		patchPodTemplate(deployment.Spec.Template, secrets, modifiedImages, forceRestartAnnotation)
 	}
 }
 
-func PatchStatefulSets(statefulSets []apps.StatefulSet, modifiedImages []string, secrets []core.Secret, forceRestartAnnotation map[string]string) {
-	// don't use 'range', getting a pointer to an array element does not work with 'range'
-	for i := 0; i < len(statefulSets); i++ {
-		patchPodTemplate(&statefulSets[i].Spec.Template, secrets, modifiedImages, forceRestartAnnotation)
+func PatchStatefulSets(statefulSets []*apps.StatefulSetApplyConfiguration, modifiedImages []string, secrets []*core.SecretApplyConfiguration, forceRestartAnnotation map[string]string) {
+	for _, statefulSet := range statefulSets {
+		patchPodTemplate(statefulSet.Spec.Template, secrets, modifiedImages, forceRestartAnnotation)
 	}
 }

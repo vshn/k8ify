@@ -21,5 +21,3 @@ spec:
   - hosts:
     - port80.example.com
     secretName: nginx-oasp
-status:
-  loadBalancer: {}
